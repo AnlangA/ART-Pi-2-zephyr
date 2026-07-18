@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+
+config ART_PI2_APP_STATE
+	bool "ART-Pi2 application state machine"
+	help
+	  Enables the hardware-independent heartbeat state machine used by the
+	  ART-Pi2 application. Keeping this logic in a separate library makes it
+	  testable with native_sim.

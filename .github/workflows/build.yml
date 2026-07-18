@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+
+name: Build
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build firmware and run tests
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          path: art-pi-2-zephyr
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Zephyr workspace
+        uses: zephyrproject-rtos/action-zephyr-setup@v1
+        with:
+          app-path: art-pi-2-zephyr
+          toolchains: arm-zephyr-eabi
+          ccache-cache-key: ubuntu-24.04
+
+      - name: Build ART-Pi2 firmware
+        working-directory: art-pi-2-zephyr
+        run: west twister -T app -v --inline-logs --integration
+
+      - name: Run unit tests
+        working-directory: art-pi-2-zephyr
+        run: west twister -T tests -v --inline-logs --integration

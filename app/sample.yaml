@@ -1,0 +1,19 @@
+sample:
+  name: ART-Pi2 board bring-up application
+  description: Exercises the upstream ART-Pi2 LEDs, button, and UART console
+
+common:
+  build_only: true
+  integration_platforms:
+    - art_pi2
+  platform_allow:
+    - art_pi2
+  tags:
+    - gpio
+    - art_pi2
+
+tests:
+  app.default: {}
+  app.debug:
+    extra_overlay_confs:
+      - debug.conf

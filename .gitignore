@@ -1,0 +1,18 @@
+# Local reference material and west metadata
+.tmp/
+.west/
+
+# Zephyr build outputs
+build/
+build-*/
+twister-out/
+
+# Python/editor artifacts
+__pycache__/
+*.py[cod]
+.cache/
+.vscode/
+.idea/
+
+# Local configuration
+.env

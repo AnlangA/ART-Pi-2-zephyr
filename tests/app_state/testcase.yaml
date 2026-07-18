@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+
+common:
+  integration_platforms:
+    - native_sim/native/64
+  platform_allow:
+    - native_sim/native/64
+  tags:
+    - app_state
+    - unit
+
+tests:
+  app_state.unit: {}

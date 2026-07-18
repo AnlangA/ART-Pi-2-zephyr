@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: Apache-2.0
+
+manifest:
+  remotes:
+    - name: zephyrproject-rtos
+      url-base: https://github.com/zephyrproject-rtos
+
+  projects:
+    - name: zephyr
+      remote: zephyrproject-rtos
+      revision: v4.4.1
+      import:
+        # Keep the workspace intentionally small. These are the only modules
+        # required by the Cortex-M port and STM32H7R7 SoC support.
+        name-allowlist:
+          - cmsis_6
+          - hal_stm32
+
+  self:
+    path: art-pi-2-zephyr
