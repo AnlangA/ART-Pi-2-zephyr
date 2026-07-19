@@ -86,7 +86,7 @@ python -m unittest discover -s tests/host -v
 - MCUboot 和应用必须使用一致的最大 trailer alignment（当前为 32）。保留双槽、回滚保护、retained boot information 和镜像状态校验语义。
 - `app/cmake/zephyr_4_4_ram_load_with_revert_backport.cmake` 只对构建目录中的 Zephyr 文件副本应用 `patches/zephyr/` 中的精确上游补丁。不要手改补丁或校验和；升级到已包含该提交的 Zephyr 后应整体移除回移逻辑。
 - 发布或串口升级前递增 `app/VERSION`。上传产物只能是未填充的 `build/app/zephyr/zephyr.signed.bin`，不能使用带 slot trailer 的 confirmed/padded 镜像。
-- 当前 `SB_CONFIG_BOOT_SIGNATURE_TYPE_NONE=y`，产物名中的 `signed` 不代表存在密码学签名。不要在文档或日志中把开发配置描述为安全启动；产品化必须另行设计签名与管理口认证/限制。
+- 保持 `SB_CONFIG_BOOT_SIGNATURE_TYPE_ECDSA_P256=y`、启动时 slot 0 验签和构建 fail-closed。私钥只能通过不受版本控制的绝对路径 `ART_PI2_SIGNING_KEY_FILE` 提供，绝不能提交；`keys/firmware-signing-public.pem` 是当前信任根，变更它必须同步轮换私钥并物理更新 MCUboot。镜像签名不等同于芯片级安全启动，也不替代管理口认证、调试锁定或读出保护。
 
 ## 修改流程
 

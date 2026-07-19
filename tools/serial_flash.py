@@ -19,11 +19,16 @@ IMAGE_F_NON_BOOTABLE = 0x10
 IMAGE_F_RAM_LOAD = 0x20
 IMAGE_TLV_PROT_INFO_MAGIC = 0x6908
 IMAGE_TLV_INFO_MAGIC = 0x6907
+IMAGE_TLV_KEYHASH = 0x01
 IMAGE_TLV_SHA256 = 0x10
+IMAGE_TLV_ECDSA_SIG = 0x22
 ART_PI2_LOAD_ADDRESS = 0x90000000
 ART_PI2_SLOT_SIZE = 30 * 1024 * 1024
 MCUBOOT_UPDATE_FOOTER_SIZE = 0x30
 DEFAULT_IMAGE = Path("build/app/zephyr/zephyr.signed.bin")
+DEFAULT_PUBLIC_KEY = (
+    Path(__file__).resolve().parents[1] / "keys" / "firmware-signing-public.pem"
+)
 RESET_SETTLE_SECONDS = 1.0
 RECONNECT_POLL_SECONDS = 0.5
 
@@ -143,8 +148,38 @@ def _parse_tlv_region(
     return end, entries
 
 
-def validate_image(path: Path) -> FirmwareImage:
-    """Parse an exact, unpadded MCUboot RAM-load update image."""
+def _load_public_key(path: Path) -> tuple[Any, bytes]:
+    try:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+    except ImportError as exc:
+        requirements = Path(__file__).with_name("requirements-serial-dfu.txt").resolve()
+        raise FlashError(
+            "firmware signature verification support is not installed; run "
+            f"`python -m pip install -r {requirements}`"
+        ) from exc
+
+    try:
+        encoded = path.read_bytes()
+    except OSError as exc:
+        raise FlashError(f"cannot read trusted firmware public key {path}: {exc}") from exc
+    try:
+        key = serialization.load_pem_public_key(encoded)
+    except (TypeError, ValueError) as exc:
+        raise FlashError(f"trusted firmware key {path} is not a valid PEM public key") from exc
+    if not isinstance(key, ec.EllipticCurvePublicKey) or not isinstance(
+        key.curve, ec.SECP256R1
+    ):
+        raise FlashError(f"trusted firmware key {path} is not ECDSA P-256")
+    public_der = key.public_bytes(
+        serialization.Encoding.DER,
+        serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+    return key, public_der
+
+
+def validate_image(path: Path, public_key_path: Path) -> FirmwareImage:
+    """Parse and authenticate an exact, unpadded MCUboot RAM-load image."""
     try:
         raw = path.read_bytes()
     except OSError as exc:
@@ -219,6 +254,41 @@ def validate_image(path: Path) -> FirmwareImage:
     calculated_hash = hashlib.sha256(raw[:regular_tlv_offset]).digest()
     if sha_tlvs[0] != calculated_hash:
         raise FlashError("MCUboot SHA-256 TLV does not match the image contents")
+
+    public_key, public_der = _load_public_key(public_key_path)
+    key_hash_tlvs = [
+        value for tlv_type, value in regular_tlvs if tlv_type == IMAGE_TLV_KEYHASH
+    ]
+    if len(key_hash_tlvs) != 1:
+        raise FlashError(
+            f"expected exactly one MCUboot key-hash TLV, found {len(key_hash_tlvs)}"
+        )
+    trusted_key_hash = hashlib.sha256(public_der).digest()
+    if key_hash_tlvs[0] != trusted_key_hash:
+        raise FlashError("firmware was not signed by the trusted public key")
+
+    signature_tlvs = [
+        value for tlv_type, value in regular_tlvs if tlv_type == IMAGE_TLV_ECDSA_SIG
+    ]
+    if len(signature_tlvs) != 1:
+        raise FlashError(
+            "expected exactly one MCUboot ECDSA P-256 signature TLV, "
+            f"found {len(signature_tlvs)}"
+        )
+    try:
+        from cryptography.exceptions import InvalidSignature
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+
+        public_key.verify(
+            signature_tlvs[0],
+            raw[:regular_tlv_offset],
+            ec.ECDSA(hashes.SHA256()),
+        )
+    except InvalidSignature as exc:
+        raise FlashError("firmware ECDSA P-256 signature is invalid") from exc
+    except ValueError as exc:
+        raise FlashError("firmware ECDSA P-256 signature is malformed") from exc
 
     header = ImageHeader(
         load_address=load_address,
@@ -504,7 +574,8 @@ async def flash_firmware(
 ) -> None:
     print(
         f"Preflight OK: {firmware.path} ({len(firmware.data)} bytes), "
-        f"version={firmware.header.version}, hash={firmware.image_hash.hex()}"
+        f"version={firmware.header.version}, hash={firmware.image_hash.hex()}, "
+        "signature=ECDSA-P256"
     )
 
     async with factory() as client:
@@ -568,7 +639,7 @@ async def flash_firmware(
 
 
 async def run(args: argparse.Namespace, factory: SessionFactory | None = None) -> None:
-    firmware = validate_image(Path(args.image))
+    firmware = validate_image(Path(args.image), Path(args.public_key))
     session_factory = factory or make_session_factory(args)
 
     if args.confirm_running:
@@ -591,6 +662,11 @@ def make_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--device", required=True, help="ST-Link VCP device, e.g. /dev/ttyACM0")
     parser.add_argument("--image", default=str(DEFAULT_IMAGE), help="unpadded zephyr.signed.bin")
+    parser.add_argument(
+        "--public-key",
+        default=str(DEFAULT_PUBLIC_KEY),
+        help="trusted ECDSA P-256 firmware signing public key",
+    )
     parser.add_argument("--baudrate", type=int, default=115200)
     parser.add_argument(
         "--request-timeout",

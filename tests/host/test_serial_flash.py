@@ -15,6 +15,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519
+
 MODULE_PATH = Path(__file__).parents[2] / "tools" / "serial_flash.py"
 SPEC = importlib.util.spec_from_file_location("serial_flash", MODULE_PATH)
 assert SPEC and SPEC.loader
@@ -24,6 +27,19 @@ SPEC.loader.exec_module(serial_flash)
 
 
 class ImageFactoryMixin:
+    def setUp(self) -> None:
+        super().setUp()
+        self.signing_key = ec.generate_private_key(ec.SECP256R1())
+        public_data = self.signing_key.public_key().public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        temporary = tempfile.NamedTemporaryFile(delete=False)
+        temporary.write(public_data)
+        temporary.close()
+        self.public_key_path = Path(temporary.name)
+        self.addCleanup(self.public_key_path.unlink, missing_ok=True)
+
     def make_image(
         self,
         *,
@@ -32,7 +48,11 @@ class ImageFactoryMixin:
         flags: int = serial_flash.IMAGE_F_RAM_LOAD,
         version: tuple[int, int, int, int] = (2, 0, 0, 7),
         sha_count: int = 1,
+        key_hash_count: int = 1,
+        signature_count: int = 1,
         corrupt_sha: bool = False,
+        corrupt_key_hash: bool = False,
+        corrupt_signature: bool = False,
         trailing: bytes = b"",
         protected: bool = False,
         regular_magic: int = serial_flash.IMAGE_TLV_INFO_MAGIC,
@@ -64,10 +84,34 @@ class ImageFactoryMixin:
         )
         digest = hashlib.sha256(header + body + protected_blob).digest()
         stored_digest = bytes([digest[0] ^ 0xFF]) + digest[1:] if corrupt_sha else digest
+        public_der = self.signing_key.public_key().public_bytes(
+            serialization.Encoding.DER,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+        key_hash = hashlib.sha256(public_der).digest()
+        if corrupt_key_hash:
+            key_hash = bytes([key_hash[0] ^ 0xFF]) + key_hash[1:]
+        signature = self.signing_key.sign(
+            header + body + protected_blob,
+            ec.ECDSA(hashes.SHA256()),
+        )
+        if corrupt_signature:
+            signature = signature[:-1] + bytes([signature[-1] ^ 0xFF])
+
         entries = b"".join(
             struct.pack("<BxH", serial_flash.IMAGE_TLV_SHA256, len(stored_digest))
             + stored_digest
             for _ in range(sha_count)
+        )
+        entries += b"".join(
+            struct.pack("<BxH", serial_flash.IMAGE_TLV_KEYHASH, len(key_hash))
+            + key_hash
+            for _ in range(key_hash_count)
+        )
+        entries += b"".join(
+            struct.pack("<BxH", serial_flash.IMAGE_TLV_ECDSA_SIG, len(signature))
+            + signature
+            for _ in range(signature_count)
         )
         regular_blob = struct.pack("<HH", regular_magic, 4 + len(entries)) + entries
         raw = header + body + protected_blob + regular_blob + trailing
@@ -83,7 +127,7 @@ class ImageFactoryMixin:
 class ImageValidationTests(ImageFactoryMixin, unittest.TestCase):
     def test_accepts_exact_ram_load_image_and_extracts_tlv_hash(self) -> None:
         path, digest = self.make_image(protected=True)
-        image = serial_flash.validate_image(path)
+        image = serial_flash.validate_image(path, self.public_key_path)
         self.assertEqual(image.header.load_address, serial_flash.ART_PI2_LOAD_ADDRESS)
         self.assertEqual(image.header.version, serial_flash.ImageVersion(2, 0, 0, 7))
         self.assertEqual(image.image_hash, digest)
@@ -92,46 +136,94 @@ class ImageValidationTests(ImageFactoryMixin, unittest.TestCase):
     def test_rejects_wrong_magic(self) -> None:
         path, _ = self.make_image(magic=0)
         with self.assertRaisesRegex(serial_flash.FlashError, "not an MCUboot image"):
-            serial_flash.validate_image(path)
+            serial_flash.validate_image(path, self.public_key_path)
 
     def test_rejects_wrong_load_address(self) -> None:
         path, _ = self.make_image(load=0x24000000)
         with self.assertRaisesRegex(serial_flash.FlashError, "expected PSRAM"):
-            serial_flash.validate_image(path)
+            serial_flash.validate_image(path, self.public_key_path)
 
     def test_rejects_non_ram_load_and_non_bootable_images(self) -> None:
         path, _ = self.make_image(flags=0)
         with self.assertRaisesRegex(serial_flash.FlashError, "RAM_LOAD"):
-            serial_flash.validate_image(path)
+            serial_flash.validate_image(path, self.public_key_path)
 
         path, _ = self.make_image(
             flags=serial_flash.IMAGE_F_RAM_LOAD | serial_flash.IMAGE_F_NON_BOOTABLE
         )
         with self.assertRaisesRegex(serial_flash.FlashError, "non-bootable"):
-            serial_flash.validate_image(path)
+            serial_flash.validate_image(path, self.public_key_path)
 
     def test_rejects_padded_or_confirmed_slot_image_even_if_renamed(self) -> None:
         path, _ = self.make_image(trailing=b"\xff" * 256)
         with self.assertRaisesRegex(serial_flash.FlashError, "data after its final TLV"):
-            serial_flash.validate_image(path)
+            serial_flash.validate_image(path, self.public_key_path)
 
     def test_rejects_missing_or_duplicate_sha_tlv(self) -> None:
         path, _ = self.make_image(sha_count=0)
         with self.assertRaisesRegex(serial_flash.FlashError, "exactly one"):
-            serial_flash.validate_image(path)
+            serial_flash.validate_image(path, self.public_key_path)
 
         path, _ = self.make_image(sha_count=2)
         with self.assertRaisesRegex(serial_flash.FlashError, "exactly one"):
-            serial_flash.validate_image(path)
+            serial_flash.validate_image(path, self.public_key_path)
 
     def test_rejects_corrupt_sha_and_tlv_magic(self) -> None:
         path, _ = self.make_image(corrupt_sha=True)
         with self.assertRaisesRegex(serial_flash.FlashError, "does not match"):
-            serial_flash.validate_image(path)
+            serial_flash.validate_image(path, self.public_key_path)
 
         path, _ = self.make_image(regular_magic=0x1234)
         with self.assertRaisesRegex(serial_flash.FlashError, "TLV magic"):
-            serial_flash.validate_image(path)
+            serial_flash.validate_image(path, self.public_key_path)
+
+    def test_rejects_unsigned_duplicate_or_corrupt_signature(self) -> None:
+        path, _ = self.make_image(signature_count=0)
+        with self.assertRaisesRegex(serial_flash.FlashError, "signature TLV"):
+            serial_flash.validate_image(path, self.public_key_path)
+
+        path, _ = self.make_image(signature_count=2)
+        with self.assertRaisesRegex(serial_flash.FlashError, "signature TLV"):
+            serial_flash.validate_image(path, self.public_key_path)
+
+        path, _ = self.make_image(corrupt_signature=True)
+        with self.assertRaisesRegex(serial_flash.FlashError, "signature is invalid"):
+            serial_flash.validate_image(path, self.public_key_path)
+
+    def test_rejects_wrong_key_hash_and_untrusted_signing_key(self) -> None:
+        path, _ = self.make_image(corrupt_key_hash=True)
+        with self.assertRaisesRegex(serial_flash.FlashError, "trusted public key"):
+            serial_flash.validate_image(path, self.public_key_path)
+
+        other_key = ec.generate_private_key(ec.SECP256R1()).public_key()
+        other_public = tempfile.NamedTemporaryFile(delete=False)
+        other_public.write(
+            other_key.public_bytes(
+                serialization.Encoding.PEM,
+                serialization.PublicFormat.SubjectPublicKeyInfo,
+            )
+        )
+        other_public.close()
+        other_public_path = Path(other_public.name)
+        self.addCleanup(other_public_path.unlink, missing_ok=True)
+        path, _ = self.make_image()
+        with self.assertRaisesRegex(serial_flash.FlashError, "trusted public key"):
+            serial_flash.validate_image(path, other_public_path)
+
+    def test_rejects_non_p256_trusted_key(self) -> None:
+        other_public = tempfile.NamedTemporaryFile(delete=False)
+        other_public.write(
+            ed25519.Ed25519PrivateKey.generate().public_key().public_bytes(
+                serialization.Encoding.PEM,
+                serialization.PublicFormat.SubjectPublicKeyInfo,
+            )
+        )
+        other_public.close()
+        other_public_path = Path(other_public.name)
+        self.addCleanup(other_public_path.unlink, missing_ok=True)
+        path, _ = self.make_image()
+        with self.assertRaisesRegex(serial_flash.FlashError, "not ECDSA P-256"):
+            serial_flash.validate_image(path, other_public_path)
 
 
 class StatePolicyTests(ImageFactoryMixin, unittest.TestCase):
@@ -160,7 +252,7 @@ class StatePolicyTests(ImageFactoryMixin, unittest.TestCase):
 
     def firmware(self) -> serial_flash.FirmwareImage:
         path, _ = self.make_image(version=(2, 0, 0, 7))
-        return serial_flash.validate_image(path)
+        return serial_flash.validate_image(path, self.public_key_path)
 
     def test_selects_opposite_physical_slot_only_for_verification(self) -> None:
         firmware = self.firmware()
@@ -245,6 +337,7 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(args.first_upload_timeout, 40.0)
         self.assertEqual(args.connect_timeout, 5.0)
         self.assertEqual(args.boot_timeout, 30.0)
+        self.assertEqual(Path(args.public_key), serial_flash.DEFAULT_PUBLIC_KEY)
 
 
 class FakeBackend:
@@ -360,6 +453,7 @@ class WorkflowTests(ImageFactoryMixin, unittest.IsolatedAsyncioTestCase):
         values: dict[str, object] = {
             "device": "/dev/fake",
             "image": str(image),
+            "public_key": str(self.public_key_path),
             "baudrate": 115200,
             "request_timeout": 5.0,
             "first_upload_timeout": 40.0,
@@ -374,7 +468,7 @@ class WorkflowTests(ImageFactoryMixin, unittest.IsolatedAsyncioTestCase):
 
     def image_and_backend(self, **backend_args: object):
         path, _ = self.make_image(version=(2, 0, 0, 7))
-        firmware = serial_flash.validate_image(path)
+        firmware = serial_flash.validate_image(path, self.public_key_path)
         return path, firmware, FakeBackend(firmware, **backend_args)
 
     async def test_upload_always_sends_standard_image_zero_from_both_active_slots(self) -> None:
@@ -401,6 +495,13 @@ class WorkflowTests(ImageFactoryMixin, unittest.IsolatedAsyncioTestCase):
             await serial_flash.run(self.args(path), backend.factory)
         self.assertNotIn(("set_state", firmware.image_hash, False), backend.events)
         self.assertNotIn("reset", backend.events)
+
+    async def test_invalid_signature_stops_before_connecting(self) -> None:
+        path, _ = self.make_image(corrupt_signature=True)
+        factory = mock.Mock()
+        with self.assertRaisesRegex(serial_flash.FlashError, "signature is invalid"):
+            await serial_flash.run(self.args(path), factory)
+        factory.assert_not_called()
 
     async def test_unconfirmed_initial_state_stops_before_upload(self) -> None:
         path, _, backend = self.image_and_backend(active_confirmed=False)

@@ -12,6 +12,7 @@
 - USER 按键在慢闪、快闪、暂停三种模式之间切换；
 - GPIO ISR 只投递延迟工作，消抖和状态切换在线程上下文执行；
 - MCUboot 从外部 64 MiB NOR 读取应用镜像，复制到 32 MiB PSRAM 后执行；
+- MCUboot 内置 ECDSA P-256 公钥，只接受由配对私钥签名的应用镜像；
 - UART4 日志口同时承载 SMP over console，可在线更新、试启动、回滚和确认；
 - 与硬件无关的状态机由 Ztest 在 `native_sim` 上测试。
 
@@ -23,8 +24,10 @@ ART-Pi-2-zephyr/
 │   └── cmake/              # 在构建目录应用 Zephyr 官方回移
 ├── include/art_pi2/        # 公共接口
 ├── lib/app_state/          # 可复用、可测试的业务逻辑
+├── keys/                   # 可分发的固件签名公钥（不含私钥）
 ├── tests/app_state/        # native_sim 单元测试
 ├── tests/host/             # 串口烧录主机工具单元测试
+├── tools/firmware_signing.py # 签名密钥生成与配对校验
 ├── tools/serial_flash.py   # MCUmgr 完整升级流程封装
 ├── tools/requirements-serial-dfu.txt # 固定、未修改的主机端依赖
 ├── patches/zephyr/         # Zephyr 官方提交的逐字回移补丁
@@ -78,11 +81,41 @@ west update
 
 ## 构建、烧录与调试
 
+### 固件签名密钥
+
+工程固定使用 ECDSA P-256。受信公钥位于
+`keys/firmware-signing-public.pem`，会同时用于 MCUboot 信任根和串口工具预检；
+配对私钥不得提交到 Git，应由发布负责人通过受限目录、密钥管理系统或 CI secret
+提供。私钥必须是权限为 `0600` 的未加密 PKCS#8 PEM 文件，因为构建过程不能交互式
+输入口令。
+
+当前受信公钥的配对私钥应通过安全渠道恢复到本机，例如
+`.keys/firmware-signing.pem`（该目录已被 Git 忽略），然后导出绝对路径：
+
+```bash
+export ART_PI2_SIGNING_KEY_FILE="$(realpath art-pi-2-zephyr/.keys/firmware-signing.pem)"
+```
+
+配置阶段会 fail closed：缺少私钥、路径不是绝对路径、权限过宽、曲线不是 P-256，
+或私钥与仓库公钥不配对时，构建都会立即失败。只有在建立或轮换信任根时才生成新
+密钥；下面的操作会改变所有设备的信任根，替换公钥后必须用物理烧录方式更新
+MCUboot，旧私钥签名的后续升级将不再被接受：
+
+```bash
+art-pi-2-zephyr/tools/firmware_signing.py generate \
+  --private-key /secure/art-pi2-firmware-signing.pem \
+  --public-key /tmp/art-pi2-firmware-signing-public.pem
+install -m 0644 /tmp/art-pi2-firmware-signing-public.pem \
+  art-pi-2-zephyr/keys/firmware-signing-public.pem
+export ART_PI2_SIGNING_KEY_FILE=/secure/art-pi2-firmware-signing.pem
+```
+
 在 workspace 根目录运行：
 
 ```bash
 source /home/a/workspace/zephyr-project/venv/bin/activate
 export ZEPHYR_SDK_INSTALL_DIR=/home/a/zephyr-sdk-1.0.1
+test -n "$ART_PI2_SIGNING_KEY_FILE"
 west build -p always -b art_pi2 art-pi-2-zephyr/app --sysbuild
 west flash
 ```
@@ -150,13 +183,16 @@ art-pi-2-zephyr/tools/serial_flash.py --device /dev/ttyACM0 \
 `--confirm-after-boot` 可用于自动化，但它只证明新哈希已启动且 SMP 能响应，不等于
 业务健康检查。`--no-reset` 只上传、校验并设置 pending。
 
-主机预检会完整解析 MCUboot header、protected/regular TLV 和 SHA-256 TLV，并拒绝
-任何 TLV 后仍有数据的文件。因此 `zephyr.signed.confirmed.bin`、`--pad`、
-`--test` 或 `--confirm` 产物即使改名也不能通过串口升级；它们包含槽 trailer，
-会破坏 test-boot 回滚语义。设备端还会对整次上传做 SHA-256、为 0x30-byte trailer
-预留空间，并在上传后、复位后和确认后三次核对本地 TLV 哈希。默认每请求超时为
-30 秒；接近 30 MiB 上限的镜像若在最终整文件校验时超时，可显式增大
-`--request-timeout`。
+主机预检会完整解析 MCUboot header、protected/regular TLV，核对 SHA-256、key-hash
+和唯一的 ECDSA P-256 签名，并拒绝未签名、错误密钥签名、签名损坏以及任何 TLV 后
+仍有数据的文件；这些检查全部发生在连接设备和写入 flash 之前。默认信任仓库中的
+公钥，也可用 `--public-key` 显式指定同一受信公钥。因此
+`zephyr.signed.confirmed.bin`、`--pad`、`--test` 或 `--confirm` 产物即使改名也不能
+通过串口升级；它们包含槽 trailer，会破坏 test-boot 回滚语义。运行中的应用会对
+整次上传做 SHA-256 并为 0x30-byte trailer 预留空间；复位后 MCUboot 会独立验证
+SHA-256 和 ECDSA 签名，只有验签成功才会复制和执行。工具在上传后、复位后和确认后
+三次核对本地 TLV 哈希。默认每请求超时为 30 秒；接近 30 MiB 上限的镜像若在最终
+整文件校验时超时，可显式增大 `--request-timeout`。
 
 升级前必须满足：唯一 active 槽已经 confirmed，且没有另一 pending/permanent 槽。
 如果正在试运行，新一次上传会被拒绝，避免覆盖唯一回滚镜像。上传请求始终使用
@@ -170,8 +206,8 @@ STM32_Programmer_CLI -c port=SWD mode=HOTPLUG \
   -halt -coreReg PC MSP PSP -run
 ```
 
-SDK 1.0.1 的全新 sysbuild 实测结果为：MCUboot 使用 34,396 B 片内 Flash；应用
-signed binary 为 131,840 B，链接到 `0x90000000`，总 RAM 占用
+SDK 1.0.1 的全新 sysbuild 实测结果为：启用验签的 MCUboot 使用 39,064 B 片内
+Flash；应用 signed binary 为 131,952 B，链接到 `0x90000000`，总 RAM 占用
 148,928 B/32 MiB。
 
 ### 外存启动链
@@ -180,19 +216,21 @@ signed binary 为 131,840 B，链接到 `0x90000000`，总 RAM 占用
 片内 Flash 0x08000000  MCUboot（启动并初始化 XSPI1/XSPI2）
           │
           ├─读取 外部 NOR 0x70000000 的 image-0
-          ├─校验 MCUboot 镜像头和 SHA-256
+          ├─校验 MCUboot 镜像头、SHA-256 和 ECDSA P-256 签名
           └─复制到 PSRAM 0x90000000 并跳转
 ```
 
 外部 NOR 使用 Zephyr 的 STM32 XSPI NOR 驱动，并保持在兼容 SFDP 的 JEDEC
 SPI/STR 模式；PSRAM 使用 Zephyr 的 STM32 XSPI PSRAM 驱动和 x16 DTR
 memory-mapped 模式。应用关闭 XSPI1 memory-controller 驱动以保持正在执行的 PSRAM
-映射，但启用 XSPI2 flash 驱动以便 MCUmgr 写入升级分区。当前开发配置未使用签名
-密钥；`zephyr.signed.bin` 只是构建产物名，并没有密码学签名。CRC16 和 SHA-256
-只检查偶发损坏，不能认证来源；UART MCUmgr 本身也未认证、未加密。任何能接触
-UART4 的人都可以提交任意未签名固件或触发 reset。产品固件必须启用 MCUboot
-签名验证，并禁用/限制该管理口或使用认证过的管理通道；镜像签名能阻止任意代码
-执行，但不能单独阻止 reset/拒绝服务。
+映射，但启用 XSPI2 flash 驱动以便 MCUmgr 写入升级分区。MCUboot 在每次启动时用
+内置公钥验证 ECDSA P-256 签名，未签名或由其他密钥签名的镜像不会执行。
+
+这里的“签名启动”不等同于芯片级安全启动：UART MCUmgr 本身仍未认证、未加密，
+绕过本项目主机工具的客户端仍可写坏非活动槽、触发 reset 或造成拒绝服务，但无法
+让 MCUboot 执行未受信代码；拥有 SWD/STM32CubeProgrammer 物理访问权的人仍可替换
+MCUboot。产品化还必须限制/认证管理口，并按威胁模型配置 STM32 的调试锁定、读出
+保护或硬件信任根。私钥泄露时必须轮换密钥并重新物理部署 MCUboot。
 
 
 ## 测试
@@ -204,8 +242,8 @@ python -m unittest discover -s art-pi-2-zephyr/tests/host -v
 ```
 
 第一条在 `native_sim/native/64` 运行状态机单元测试；第二条为 `art_pi2`
-执行完整固件的构建回归；第三条验证主机端镜像预检、危险状态门禁、标准 image
-编号、哈希链和确认流程。外存启动链
+执行完整固件的构建回归；第三条验证密钥生成/配对、签名预检、危险状态门禁、标准
+image 编号、哈希链和确认流程。外存启动链
 和串口升级还应在更改 XSPI 时序、分区、MCUboot 或 UART4 配置后重复实板 smoke test。
 
 ## 已验证与未声明支持的硬件

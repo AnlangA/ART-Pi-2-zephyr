@@ -20,6 +20,12 @@ endmacro()
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(art_pi2_firmware LANGUAGES C)
 
+if(CONFIG_MCUBOOT_GENERATE_UNSIGNED_IMAGE OR
+   NOT CONFIG_MCUBOOT_SIGNATURE_KEY_FILE STREQUAL "$ENV{ART_PI2_SIGNING_KEY_FILE}")
+  message(FATAL_ERROR
+    "Application signing is not using the private key validated by sysbuild")
+endif()
+
 if(CONFIG_MCUBOOT_BOOTLOADER_MODE_RAM_LOAD_WITH_REVERT)
   include(cmake/zephyr_4_4_ram_load_with_revert_backport.cmake)
 endif()

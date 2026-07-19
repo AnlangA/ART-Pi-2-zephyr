@@ -174,7 +174,7 @@ int main(void)
 		return ret;
 	}
 
-	LOG_INF("ART-Pi2 firmware %s", APP_VERSION_STRING);
+	LOG_INF("ART-Pi2 firmware %s", APP_VERSION_EXTENDED_STRING);
 	LOG_INF("RAM-loaded image: main=%p stack=%p", (void *)main,
 		(void *)&stack_probe);
 	LOG_INF("UART4 console and SMP firmware update ready, 115200 8N1");

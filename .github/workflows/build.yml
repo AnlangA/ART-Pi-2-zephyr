@@ -32,6 +32,18 @@ jobs:
           toolchains: arm-zephyr-eabi
           ccache-cache-key: ubuntu-24.04
 
+      - name: Generate ephemeral CI signing key
+        working-directory: art-pi-2-zephyr
+        run: |
+          # This key only validates the build path; CI does not publish firmware.
+          ART_PI2_CI_PRIVATE_KEY="$RUNNER_TEMP/art-pi2-ci-signing.pem"
+          ART_PI2_CI_PUBLIC_KEY="$RUNNER_TEMP/art-pi2-ci-signing-public.pem"
+          python tools/firmware_signing.py generate \
+            --private-key "$ART_PI2_CI_PRIVATE_KEY" \
+            --public-key "$ART_PI2_CI_PUBLIC_KEY"
+          echo "ART_PI2_SIGNING_KEY_FILE=$ART_PI2_CI_PRIVATE_KEY" >> "$GITHUB_ENV"
+          echo "ART_PI2_SIGNING_PUBLIC_KEY_FILE=$ART_PI2_CI_PUBLIC_KEY" >> "$GITHUB_ENV"
+
       - name: Build ART-Pi2 firmware
         working-directory: art-pi-2-zephyr
         run: west twister -T app -v --inline-logs --integration
@@ -39,3 +51,7 @@ jobs:
       - name: Run unit tests
         working-directory: art-pi-2-zephyr
         run: west twister -T tests -v --inline-logs --integration
+
+      - name: Run host signing and serial-update tests
+        working-directory: art-pi-2-zephyr
+        run: python -m unittest discover -s tests/host -v
