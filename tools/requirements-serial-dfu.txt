@@ -1,0 +1,14 @@
+# Runtime for tools/serial_flash.py.  smpclient is used unmodified; 7.3.0 is
+# tag 84e00c212d21498080a31bd3e77a12140a031e4a upstream.
+smpclient[serial]==7.3.0
+smp==4.1.0
+intelhex==2.3.0
+pyserial==3.5
+cbor2==5.9.0
+crcmod==1.7
+pydantic==2.13.4
+pydantic-core==2.46.4
+annotated-types==0.7.0
+typing-extensions==4.16.0
+typing-inspection==0.4.2
+async-timeout==5.0.1; python_version < "3.11"

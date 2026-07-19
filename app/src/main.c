@@ -3,6 +3,7 @@
  */
 
 #include <art_pi2/app_state.h>
+#include <art_pi2/serial_dfu.h>
 #include <errno.h>
 #include <stdbool.h>
 
@@ -13,6 +14,8 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/util.h>
+
+#include <stm32_ll_system.h>
 
 LOG_MODULE_REGISTER(art_pi2_app, CONFIG_LOG_DEFAULT_LEVEL);
 
@@ -26,6 +29,8 @@ BUILD_ASSERT(DT_NODE_HAS_STATUS_OKAY(STATUS_LED_NODE),
 	     "The board must provide an enabled led0 alias");
 BUILD_ASSERT(DT_NODE_HAS_STATUS_OKAY(USER_BUTTON_NODE),
 	     "The board must provide an enabled sw0 alias");
+BUILD_ASSERT(DT_REG_ADDR(DT_CHOSEN(zephyr_sram)) == 0x90000000,
+	     "The application must be linked into ART-Pi2 external PSRAM");
 
 static const struct gpio_dt_spec heartbeat_led = GPIO_DT_SPEC_GET(HEARTBEAT_LED_NODE, gpios);
 static const struct gpio_dt_spec status_led = GPIO_DT_SPEC_GET(STATUS_LED_NODE, gpios);
@@ -147,6 +152,11 @@ static int configure_gpio(void)
 int main(void)
 {
 	int ret;
+	uint32_t stack_probe = 0;
+
+	/* Keep the H7RS debug domain reachable while Zephyr is in WFI. */
+	LL_DBGMCU_EnableDebugClock();
+	LL_DBGMCU_EnableDBGSleepMode();
 
 	art_pi2_app_state_init(&app_state);
 	k_work_init_delayable(&blink_work, blink_work_handler);
@@ -158,8 +168,17 @@ int main(void)
 		return ret;
 	}
 
+	ret = art_pi2_serial_dfu_init();
+	if (ret < 0) {
+		LOG_ERR("Serial DFU initialization failed (%d)", ret);
+		return ret;
+	}
+
 	LOG_INF("ART-Pi2 firmware %s", APP_VERSION_STRING);
-	LOG_INF("UART console ready; press USER to select slow, fast, or paused heartbeat");
+	LOG_INF("RAM-loaded image: main=%p stack=%p", (void *)main,
+		(void *)&stack_probe);
+	LOG_INF("UART4 console and SMP firmware update ready, 115200 8N1");
+	LOG_INF("Press USER to select slow, fast, or paused heartbeat");
 	schedule_next_blink(K_NO_WAIT);
 
 	return 0;
