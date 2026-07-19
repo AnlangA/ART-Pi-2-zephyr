@@ -117,6 +117,40 @@
 		zephyr,deferred-init;
 		status = "okay";
 	};
+
+	soc {
+		/*
+		 * The core board carries a non-removable Toshiba
+		 * THGBMTG5D1LBAIL eMMC on the complete 8-bit SDMMC1 bus.
+		 * VCC/VCCQ are permanently supplied from the board's 3.3 V
+		 * rail, and RSTn follows the MCU reset, so no card-detect,
+		 * switched-power, or separate reset GPIO is required.
+		 *
+		 * The upstream H7RS SoC dtsi does not yet describe SDMMC1.
+		 * Its register, bus clock/reset, and interrupt values below are
+		 * taken from the STM32H7R7 CMSIS device header and RM0477.
+		 */
+		sdmmc1: sdmmc@52007000 {
+			compatible = "st,stm32-sdmmc";
+			reg = <0x52007000 0x400>;
+			clocks = <&rcc STM32_CLOCK(AHB5, 8)>,
+				 <&rcc STM32_SRC_PLL2_S SDMMC_SEL(0)>;
+			resets = <&rctl STM32_RESET(AHB5, 8)>;
+			interrupts = <108 0>;
+			pinctrl-0 = <&sdmmc1_d0_pc8 &sdmmc1_d1_pc9
+				     &sdmmc1_d2_pc10 &sdmmc1_d3_pc11
+				     &sdmmc1_d4_pb8 &sdmmc1_d5_pb9
+				     &sdmmc1_d6_pc6 &sdmmc1_d7_pc7
+				     &sdmmc1_ck_pc12 &sdmmc1_cmd_pd2>;
+			pinctrl-names = "default";
+			bus-width = <8>;
+			/* 48 MHz kernel clock / (2 * 1) = 24 MHz default-speed bus. */
+			clk-div = <1>;
+			disk-name = "EMMC";
+			idma;
+			status = "okay";
+		};
+	};
 };
 
 &dtcm {
@@ -145,6 +179,23 @@
 	div-r = <2>;
 	div-s = <2>;
 	div-t = <2>;
+	clocks = <&clk_hse>;
+	status = "okay";
+};
+
+/*
+ * Feed SDMMC1 from a dedicated 48 MHz PLL2 output. The H7RS SDMMC clock mux
+ * accepts PLL2_S or PLL2_T; keeping the kernel clock at 48 MHz also satisfies
+ * the STM32 SDMMC driver's runtime clock check.
+ */
+&pll2 {
+	div-m = <12>;
+	mul-n = <192>;
+	div-p = <8>;
+	div-q = <8>;
+	div-r = <8>;
+	div-s = <8>;
+	div-t = <8>;
 	clocks = <&clk_hse>;
 	status = "okay";
 };

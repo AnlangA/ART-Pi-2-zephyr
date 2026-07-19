@@ -13,4 +13,5 @@ supported:
   - uart
   - watchdog
   - entropy
+  - sdmmc
 vendor: ruiside

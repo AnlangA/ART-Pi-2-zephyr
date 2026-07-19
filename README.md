@@ -252,12 +252,15 @@ image 编号、哈希链和确认流程。外存启动链
 ## 已验证与未声明支持的硬件
 
 自定义 `art_pi2_extmem` board 完整描述 UART4、红/蓝 LED、USER 按键、GPIO、
-watchdog、RNG、32 MiB APS256XXN PSRAM 和 64 MiB W35T51NWTBIE NOR，
-并通过 MCUboot RAM-load 实现“镜像存放在外部 Flash、代码运行在外部 RAM”。
+watchdog、RNG、32 MiB APS256XXN PSRAM、64 MiB W35T51NWTBIE NOR，以及通过
+SDMMC1 8-bit 总线连接的 4 GiB Toshiba THGBMTG5D1LBAIL 板载 eMMC。eMMC 以
+`EMMC` 磁盘名注册；文件系统选择、格式化和挂载仍由应用决定，不在启动时自动执行。
+应用通过 MCUboot RAM-load 实现“镜像存放在外部 Flash、代码运行在外部 RAM”。
 该启动链已在 STM32H7RS Rev B 实板上核验：`west flash` 分别把 MCUboot 写入
 `0x08000000`、把签名格式镜像写入 `0x70000000`；运行态调试器读到
 `PC=0x9000640C`、`MSP=0x900115C0`、`PSP=0x90011720`，并在
-`0x90000000` 读到 load address 为 `0x90000000` 的 MCUboot 镜像头。TF 卡、
+`0x90000000` 读到 load address 为 `0x90000000` 的 MCUboot 镜像头。板载 eMMC
+的 devicetree 和驱动构建已验证，但读写尚待实板 smoke test；可拔插 TF 卡、
 Wi-Fi/蓝牙、USB OTG 和 RGB 显示接口仍不在当前支持范围内。
 
 底板没有板载 Ethernet PHY/RJ45；使用以太网需要外接 PHY/扩展板和新的

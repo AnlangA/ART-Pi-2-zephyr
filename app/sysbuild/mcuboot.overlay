@@ -20,3 +20,12 @@
 &xspim {
 	/delete-property/ zephyr,deferred-init;
 };
+
+/* The bootloader does not access the application-owned board eMMC. */
+&sdmmc1 {
+	status = "disabled";
+};
+
+&pll2 {
+	status = "disabled";
+};
