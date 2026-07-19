@@ -11,10 +11,15 @@ manifest:
       revision: v4.4.1
       import:
         # Keep the workspace intentionally small. These are the only modules
-        # required by the Cortex-M port and STM32H7R7 SoC support.
+        # required by the Cortex-M port, STM32H7R7 support, MCUboot, the
+        # MCUmgr CBOR command protocol, and post-upload SHA-256 verification.
         name-allowlist:
           - cmsis_6
           - hal_stm32
+          - mcuboot
+          - mbedtls
+          - tf-psa-crypto
+          - zcbor
 
   self:
     path: art-pi-2-zephyr

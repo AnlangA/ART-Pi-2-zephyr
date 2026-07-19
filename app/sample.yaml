@@ -1,15 +1,18 @@
 sample:
   name: ART-Pi2 board bring-up application
-  description: Exercises the upstream ART-Pi2 LEDs, button, and UART console
+  description: Exercises ART-Pi2 external-memory boot, serial DFU, LEDs, button, and console
 
 common:
   build_only: true
+  sysbuild: true
   integration_platforms:
     - art_pi2
   platform_allow:
     - art_pi2
   tags:
     - gpio
+    - mcumgr
+    - dfu
     - art_pi2
 
 tests:

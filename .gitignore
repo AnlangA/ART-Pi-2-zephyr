@@ -5,7 +5,7 @@
 # Zephyr build outputs
 build/
 build-*/
-twister-out/
+twister-out*/
 
 # Python/editor artifacts
 __pycache__/
@@ -13,6 +13,8 @@ __pycache__/
 .cache/
 .vscode/
 .idea/
+.clangd
+.zed/
 
 # Local configuration
 .env
