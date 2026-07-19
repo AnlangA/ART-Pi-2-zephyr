@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+
+board:
+  name: art_pi2_extmem
+  full_name: ART-Pi2 with external memory
+  vendor: ruiside
+  socs:
+    - name: stm32h7r7xx

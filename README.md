@@ -2,7 +2,7 @@
 
 面向睿赛德 ART-Pi2（STM32H7R7）的可复现 Zephyr 工程。当前基线固定为
 **Zephyr v4.4.1 + Zephyr SDK 1.0.1**，项目结构参考 Zephyr 官方
-`example-application`，直接使用 Zephyr 上游的 `art_pi2` 板级支持。
+`example-application`，并以仓库内的 `art_pi2_extmem` board 描述完整硬件。
 
 ## 当前示例
 
@@ -20,8 +20,9 @@
 
 ```text
 ART-Pi-2-zephyr/
-├── app/                    # 固件入口、Kconfig、板级应用覆盖
+├── app/                    # 固件入口、Kconfig 和 sysbuild 配置
 │   └── cmake/              # 在构建目录应用 Zephyr 官方回移
+├── boards/ruiside/         # Hardware Model v2 自定义 board
 ├── include/art_pi2/        # 公共接口
 ├── lib/app_state/          # 可复用、可测试的业务逻辑
 ├── keys/                   # 可分发的固件签名公钥（不含私钥）
@@ -39,8 +40,10 @@ ART-Pi-2-zephyr/
 ```
 
 这个仓库采用 Zephyr 的 T2 workspace topology：它同时是 west manifest
-仓库、应用仓库和 Zephyr module。板卡已有上游支持，因此没有复制整套
-board 定义；以后仅在确有项目硬件差异时增加 `app/boards/art_pi2.overlay`。
+仓库、应用仓库和 Zephyr module。`zephyr/module.yml` 通过 `board_root`
+发布 Hardware Model v2 自定义 board，因此 sysbuild 的应用与 MCUboot 使用同一份
+完整硬件定义，不依赖应用目录中的 board overlay。board 名称使用唯一的
+`art_pi2_extmem`，避免与 Zephyr 上游的 `art_pi2` 冲突。
 
 ## 初始化开发环境
 
@@ -116,14 +119,14 @@ export ART_PI2_SIGNING_KEY_FILE=/secure/art-pi2-firmware-signing.pem
 source /home/a/workspace/zephyr-project/venv/bin/activate
 export ZEPHYR_SDK_INSTALL_DIR=/home/a/zephyr-sdk-1.0.1
 test -n "$ART_PI2_SIGNING_KEY_FILE"
-west build -p always -b art_pi2 art-pi-2-zephyr/app --sysbuild
+west build -p always -b art_pi2_extmem art-pi-2-zephyr/app --sysbuild
 west flash
 ```
 
 构建调试配置：
 
 ```bash
-west build -p always -b art_pi2 art-pi-2-zephyr/app --sysbuild -- \
+west build -p always -b art_pi2_extmem art-pi-2-zephyr/app --sysbuild -- \
   -Dapp_EXTRA_CONF_FILE=debug.conf
 ```
 
@@ -241,15 +244,15 @@ west twister -T art-pi-2-zephyr/app --integration --inline-logs
 python -m unittest discover -s art-pi-2-zephyr/tests/host -v
 ```
 
-第一条在 `native_sim/native/64` 运行状态机单元测试；第二条为 `art_pi2`
+第一条在 `native_sim/native/64` 运行状态机单元测试；第二条为 `art_pi2_extmem`
 执行完整固件的构建回归；第三条验证密钥生成/配对、签名预检、危险状态门禁、标准
 image 编号、哈希链和确认流程。外存启动链
 和串口升级还应在更改 XSPI 时序、分区、MCUboot 或 UART4 配置后重复实板 smoke test。
 
 ## 已验证与未声明支持的硬件
 
-上游 `art_pi2` 已描述 UART4、红/蓝 LED、USER 按键、GPIO、watchdog 和 RNG。
-本工程额外启用了 32 MiB APS256XXN PSRAM 和 64 MiB W35T51NWTBIE NOR，
+自定义 `art_pi2_extmem` board 完整描述 UART4、红/蓝 LED、USER 按键、GPIO、
+watchdog、RNG、32 MiB APS256XXN PSRAM 和 64 MiB W35T51NWTBIE NOR，
 并通过 MCUboot RAM-load 实现“镜像存放在外部 Flash、代码运行在外部 RAM”。
 该启动链已在 STM32H7RS Rev B 实板上核验：`west flash` 分别把 MCUboot 写入
 `0x08000000`、把签名格式镜像写入 `0x70000000`；运行态调试器读到

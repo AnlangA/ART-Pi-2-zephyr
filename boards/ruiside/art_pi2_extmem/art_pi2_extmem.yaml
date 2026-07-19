@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Apache-2.0
+
+identifier: art_pi2_extmem
+name: ART-Pi2 with external memory
+type: mcu
+arch: arm
+toolchain:
+  - zephyr
+ram: 32768
+flash: 65536
+supported:
+  - gpio
+  - uart
+  - watchdog
+  - entropy
+vendor: ruiside

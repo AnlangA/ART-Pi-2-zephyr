@@ -1,14 +1,21 @@
 /*
- * SPDX-License-Identifier: Apache-2.0
+ * Copyright (c) 2025 Shan Pen <bricle031@gmail.com>
  *
- * ART-Pi2 external memory wiring.  The parameters match the APS256XXN PSRAM
- * and W35T51NWTBIE Octal NOR fitted to the board.  Pin assignments and memory
- * timing were cross-checked against the vendor BSP; initialization is handled
- * by Zephyr's STM32 XSPI flash and memory-controller drivers.
+ * SPDX-License-Identifier: Apache-2.0
  */
 
+/dts-v1/;
+#include <st/h7rs/stm32h7r7X8.dtsi>
+#include <st/h7/stm32h7r7l8hxh-pinctrl.dtsi>
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+
 / {
+	model = "Ruiside Electronic ART-Pi2 board with external memory";
+	compatible = "ruiside,art-pi2";
+
 	chosen {
+		zephyr,console = &uart4;
+		zephyr,shell-uart = &uart4;
 		zephyr,sram = &psram;
 		zephyr,flash = &ext_flash;
 		zephyr,flash-controller = &ext_flash_ctrl;
@@ -17,9 +24,43 @@
 		zephyr,bootloader-info = &boot_info0;
 	};
 
+	leds: leds {
+		compatible = "gpio-leds";
+
+		red_led: led_1 {
+			gpios = <&gpioo 1 GPIO_ACTIVE_HIGH>;
+			label = "User LED1";
+		};
+
+		blue_led: led_2 {
+			gpios = <&gpioo 5 GPIO_ACTIVE_LOW>;
+			label = "User LED2";
+		};
+	};
+
+	gpio_keys {
+		compatible = "gpio-keys";
+
+		user_button: button_0 {
+			label = "User";
+			gpios = <&gpioc 13 GPIO_ACTIVE_LOW>;
+			zephyr,code = <INPUT_KEY_0>;
+		};
+	};
+
+	aliases {
+		led0 = &red_led;
+		led1 = &blue_led;
+		sw0 = &user_button;
+		watchdog0 = &iwdg;
+		die-temp0 = &die_temp;
+		volt-sensor0 = &vref;
+		volt-sensor1 = &vbat;
+	};
+
 	/*
 	 * MCUboot and the RAM-loaded application exchange the active image/slot
-	 * information through the final 256 bytes of internal AXI SRAM.  Keep this
+	 * information through the final 256 bytes of internal AXI SRAM. Keep this
 	 * outside both linker's ordinary SRAM region and the external PSRAM image.
 	 */
 	boot_info_ram: memory@24071f00 {
@@ -62,7 +103,7 @@
 	};
 
 	/*
-	 * Configure the shared XSPI I/O manager once in MCUboot.  In the
+	 * Configure the shared XSPI I/O manager once in MCUboot. In the
 	 * RAM-loaded application this device remains deferred: CONFIG_STM32_XSPIM
 	 * still tells each XSPI child driver not to reconfigure the shared manager,
 	 * which would temporarily disable XSPI1 while code is executing in PSRAM.
@@ -78,9 +119,76 @@
 	};
 };
 
+&dtcm {
+	reg = <0x20000000 DT_SIZE_K(64)>;
+};
+
 /* Reserve the final 256 bytes for boot_info_ram above. */
 &sram0 {
 	reg = <0x24000000 0x71f00>;
+};
+
+&clk_hsi48 {
+	status = "okay";
+};
+
+&clk_hse {
+	clock-frequency = <DT_FREQ_M(24)>;
+	status = "okay";
+};
+
+&pll {
+	div-m = <12>;
+	mul-n = <250>;
+	div-p = <2>;
+	div-q = <2>;
+	div-r = <2>;
+	div-s = <2>;
+	div-t = <2>;
+	clocks = <&clk_hse>;
+	status = "okay";
+};
+
+&rcc {
+	clocks = <&pll>;
+	clock-frequency = <DT_FREQ_M(250)>;
+	dcpre = <1>;
+	hpre = <1>;
+	ppre1 = <2>;
+	ppre2 = <2>;
+	ppre4 = <2>;
+	ppre5 = <2>;
+};
+
+&pwr {
+	power-supply = "smps-direct";
+};
+
+&uart4 {
+	pinctrl-0 = <&uart4_tx_pd1 &uart4_rx_pd0>;
+	pinctrl-names = "default";
+	current-speed = <115200>;
+	status = "okay";
+};
+
+&rng {
+	status = "okay";
+};
+
+&iwdg {
+	status = "okay";
+};
+
+&wwdg {
+	status = "okay";
+};
+
+&vref {
+	status = "okay";
+};
+
+&vbat {
+	status = "okay";
 };
 
 &flash0 {
@@ -140,9 +248,9 @@
 		size = <DT_SIZE_M(512)>;
 		ospi-max-frequency = <DT_FREQ_M(50)>;
 		/*
-		 * Keep the Winbond part in its JEDEC SPI/STR protocol.  Zephyr's
+		 * Keep the Winbond part in its JEDEC SPI/STR protocol. Zephyr's
 		 * STM32 XSPI NOR driver can then discover it through SFDP and use
-		 * standard four-byte read/program/erase opcodes.  The vendor's OPI
+		 * standard four-byte read/program/erase opcodes. The vendor's OPI
 		 * DTR protocol uses W35-specific volatile-register commands, so it
 		 * must not be selected as if the part used Macronix-style CR2.
 		 */
@@ -182,5 +290,19 @@
 				};
 			};
 		};
+	};
+};
+
+&iocell {
+	status = "okay";
+
+	vddxspi1 {
+		hslv-mode = "on";
+		compensation-enabled;
+	};
+
+	vddxspi2 {
+		hslv-mode = "on";
+		compensation-enabled;
 	};
 };

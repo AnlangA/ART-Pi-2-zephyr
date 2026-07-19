@@ -6,14 +6,14 @@ common:
   build_only: true
   sysbuild: true
   integration_platforms:
-    - art_pi2
+    - art_pi2_extmem
   platform_allow:
-    - art_pi2
+    - art_pi2_extmem
   tags:
     - gpio
     - mcumgr
     - dfu
-    - art_pi2
+    - art_pi2_extmem
 
 tests:
   app.default: {}

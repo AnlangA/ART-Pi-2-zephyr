@@ -1,11 +1,10 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 /*
- * The main application overlay describes both XSPI devices and selects PSRAM
- * as its execution RAM.  MCUboot needs the same devices, but itself must stay
- * in the STM32's internal flash and SRAM while it performs the RAM load.
+ * The board describes both XSPI devices and selects PSRAM as its execution
+ * RAM. MCUboot itself must stay in the STM32's internal flash and SRAM while
+ * it performs the RAM load.
  */
-#include "../boards/art_pi2.overlay"
 
 / {
 	chosen {

@@ -10,9 +10,9 @@
 
 ## 文件布局
 
-- `app/`：固件入口、应用 Kconfig、sysbuild/MCUboot 配置及板级 overlay。
+- `app/`：固件入口、应用 Kconfig 及 sysbuild/MCUboot 配置。
 - `app/src/`：硬件集成与运行时逻辑；`main.c` 负责 GPIO/工作队列，`serial_dfu.c` 负责 MCUmgr 回调。
-- `app/boards/`：仅存放上游 `art_pi2` 板级定义没有描述的项目差异。
+- `boards/ruiside/art_pi2_extmem/`：Hardware Model v2 自定义 board，完整描述板载硬件、外存、分区和 runner。
 - `include/art_pi2/`：项目公共 C 接口。
 - `lib/`：可复用的 Zephyr module 代码；与硬件无关的状态机位于 `lib/app_state/`。
 - `tests/app_state/`：在 `native_sim/native/64` 上运行的 Ztest。
@@ -42,13 +42,13 @@ source ../venv/bin/activate
 完整固件使用 sysbuild 构建 MCUboot 和应用：
 
 ```bash
-west build -p always -b art_pi2 app --sysbuild
+west build -p always -b art_pi2_extmem app --sysbuild
 ```
 
 调试配置：
 
 ```bash
-west build -p always -b art_pi2 app --sysbuild -- \
+west build -p always -b art_pi2_extmem app --sysbuild -- \
   -Dapp_EXTRA_CONF_FILE=debug.conf
 ```
 
@@ -73,14 +73,14 @@ python -m unittest discover -s tests/host -v
 - C 代码遵循 Zephyr 风格：tab 缩进、Zephyr API/类型、编译期 devicetree 检查，公共符号使用 `art_pi2_` 前缀。
 - ISR 中只做必要工作；消抖、状态切换、日志和其他可能阻塞的操作放在线程或工作队列上下文。
 - 可脱离硬件测试的逻辑放入 `lib/`，公共声明放入 `include/art_pi2/`，并补充 `native_sim` Ztest；板级集成留在 `app/src/`。
-- 用户可调策略进入 `app/Kconfig`/配置文件，不要散落魔法常量。固定硬件事实优先来自上游 DTS 或本项目 overlay。
+- 用户可调策略进入 `app/Kconfig`/配置文件，不要散落魔法常量。固定硬件事实放入自定义 board DTS。
 - Python 使用类型标注、`pathlib`、明确异常和标准库 `unittest`；安全检查失败必须 fail closed，不能静默降级。
 - 修改行为、命令、硬件支持范围或安全假设时同步更新 `README.md` 和就近注释。
 
 ## 必须保持的工程约束
 
-- 不重复上游 `art_pi2` 已定义的 UART4、LED、按键、时钟或 pinctrl；`app/boards/art_pi2.overlay` 只描述项目需要的外存、分区、chosen 节点和 retention 区域。
-- 应用必须链接并加载到 PSRAM `0x90000000`。外部 NOR 映射基址为 `0x70000000`，当前布局为两个 30 MiB 镜像槽加 4 MiB storage；改变地址或大小时同步核对应用 overlay、MCUboot overlay、升级工具和文档。
+- `boards/ruiside/art_pi2_extmem/` 是本工程唯一板级硬件事实来源；不要恢复 `app/boards/*.overlay`，也不要直接修改 west 管理的上游 `art_pi2`。
+- 应用必须链接并加载到 PSRAM `0x90000000`。外部 NOR 映射基址为 `0x70000000`，当前布局为两个 30 MiB 镜像槽加 4 MiB storage；改变地址或大小时同步核对自定义 board DTS、MCUboot overlay、升级工具和文档。
 - MCUboot 初始化 XSPI1/PSRAM；应用从 PSRAM 执行时不得重新配置 XSPI1/XSPIM。XSPI2 保持可用以更新非活动 NOR 槽。
 - UART4 日志与 MCUmgr 使用标准、非 Raw 的 SMP over console。保持 `CONFIG_UART_MCUMGR` 和 `CONFIG_MCUMGR_TRANSPORT_UART`，不要改用 USART1，也不要在共享日志口启用 Raw UART transport。
 - MCUboot 和应用必须使用一致的最大 trailer alignment（当前为 32）。保留双槽、回滚保护、retained boot information 和镜像状态校验语义。

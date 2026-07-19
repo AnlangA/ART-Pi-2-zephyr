@@ -4,3 +4,5 @@ name: art_pi2_project
 build:
   cmake: .
   kconfig: Kconfig
+  settings:
+    board_root: .
