@@ -184,7 +184,13 @@ art-pi-2-zephyr/tools/serial_flash.py --device /dev/ttyACM0 \
 ```
 
 `--confirm-after-boot` 可用于自动化，但它只证明新哈希已启动且 SMP 能响应，不等于
-业务健康检查。`--no-reset` 只上传、校验并设置 pending。
+业务健康检查。`--no-reset` 只上传、校验并设置 pending。`--list` 只读以 JSON
+输出当前 MCUboot 镜像状态（结构对齐 `mcumgr-client list`：顶层 `images` 数组
+与 `splitStatus`，每个槽包含 `image`/`slot`/`version`/`hash`/`bootable`/`pending`/
+`confirmed`/`active`/`permanent`）；若同时提供 `--image`，命中的槽额外加
+`matchesLocalImage: true`，顶层也加上 `localImageHash` 以便外部脚本对比。它
+不上传、不设状态、不复位，与 `--confirm-running`/`--confirm-after-boot`/
+`--no-reset` 互斥，适合在升级前后快速核对当前运行槽。
 
 主机预检会完整解析 MCUboot header、protected/regular TLV，核对 SHA-256、key-hash
 和唯一的 ECDSA P-256 签名，并拒绝未签名、错误密钥签名、签名损坏以及任何 TLV 后
@@ -194,13 +200,14 @@ art-pi-2-zephyr/tools/serial_flash.py --device /dev/ttyACM0 \
 通过串口升级；它们包含槽 trailer，会破坏 test-boot 回滚语义。运行中的应用会对
 整次上传做 SHA-256 并为 0x30-byte trailer 预留空间；复位后 MCUboot 会独立验证
 SHA-256 和 ECDSA 签名，只有验签成功才会复制和执行。工具在上传后、复位后和确认后
-三次核对本地 TLV 哈希。默认每请求超时为 30 秒；接近 30 MiB 上限的镜像若在最终
-整文件校验时超时，可显式增大 `--request-timeout`。
+三次核对本地 TLV 哈希。默认每请求超时为 90 秒，首次上传超时同样为 90 秒；外部
+NOR 的 sector 擦除本身可能耗时数十秒，大镜像或在 `0xff` 填充段连续擦除时仍可
+显式增大 `--request-timeout` 与 `--first-upload-timeout`。
 
 升级前必须满足：唯一 active 槽已经 confirmed，且没有另一 pending/permanent 槽。
 如果正在试运行，新一次上传会被拒绝，避免覆盖唯一回滚镜像。上传请求始终使用
 标准 SMP `image=0`，由 Zephyr 自动选择非活动物理槽；脚本预测的 slot 号只用于
-状态和哈希核对。正常上传采用渐进擦除，不提供高风险的 30 MiB 整槽 erase 快捷项。
+状态和哈希核对。正常上传采用渐进擦除，不提供高风险的 1 MiB 整槽 erase 快捷项。
 
 运行态地址检查可使用板载 ST-Link 和 STM32CubeProgrammer 的 hot-plug 模式：
 

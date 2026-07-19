@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import hashlib
 import importlib.util
+import io
+import json
 import struct
 import sys
 import tempfile
@@ -333,11 +336,16 @@ class StatePolicyTests(ImageFactoryMixin, unittest.TestCase):
 class ParserTests(unittest.TestCase):
     def test_safe_timeout_defaults(self) -> None:
         args = serial_flash.make_parser().parse_args(["--device", "/dev/fake"])
-        self.assertEqual(args.request_timeout, 30.0)
-        self.assertEqual(args.first_upload_timeout, 40.0)
+        self.assertEqual(args.request_timeout, 90.0)
+        self.assertEqual(args.first_upload_timeout, 90.0)
         self.assertEqual(args.connect_timeout, 5.0)
         self.assertEqual(args.boot_timeout, 30.0)
         self.assertEqual(Path(args.public_key), serial_flash.DEFAULT_PUBLIC_KEY)
+
+    def test_list_defaults_to_false(self) -> None:
+        args = serial_flash.make_parser().parse_args(["--device", "/dev/fake"])
+        self.assertFalse(args.list)
+        self.assertIsNone(args.image)
 
 
 class FakeBackend:
@@ -388,6 +396,10 @@ class FakeSession:
     async def list_images(self) -> list[serial_flash.SlotState]:
         self.backend.events.append("list")
         return list(self.backend.states)
+
+    async def list_images_raw(self) -> tuple[list[serial_flash.SlotState], str]:
+        self.backend.events.append("list")
+        return list(self.backend.states), "NotApplicable"
 
     async def upload(
         self,
@@ -462,6 +474,7 @@ class WorkflowTests(ImageFactoryMixin, unittest.IsolatedAsyncioTestCase):
             "no_reset": False,
             "confirm_after_boot": False,
             "confirm_running": False,
+            "list": False,
         }
         values.update(overrides)
         return argparse.Namespace(**values)
@@ -546,6 +559,40 @@ class WorkflowTests(ImageFactoryMixin, unittest.IsolatedAsyncioTestCase):
         active = serial_flash.active_image(backend.states)
         self.assertEqual(active.image_hash, firmware.image_hash)
         self.assertTrue(active.confirmed)
+
+    async def test_list_never_mutates_device(self) -> None:
+        path, _, backend = self.image_and_backend()
+        args = self.args(path, list=True)
+        args.image = None
+        await serial_flash.run(args, backend.factory)
+        self.assertEqual(backend.events, ["connect", "list", "disconnect"])
+        self.assertFalse(
+            any(isinstance(event, tuple) and event[0] == "upload" for event in backend.events)
+        )
+        self.assertNotIn("reset", backend.events)
+
+    async def test_list_highlights_slot_matching_local_image(self) -> None:
+        path, firmware, backend = self.image_and_backend()
+        backend.replace_slot(
+            serial_flash.SlotState(
+                image=0,
+                slot=1,
+                version="0.1.0.0",
+                image_hash=firmware.image_hash,
+                bootable=True,
+                confirmed=True,
+            )
+        )
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            await serial_flash.run(self.args(path, list=True), backend.factory)
+        payload = json.loads(buffer.getvalue())
+        self.assertEqual(payload["splitStatus"], "NotApplicable")
+        self.assertEqual(payload["localImageHash"], firmware.image_hash.hex())
+        by_slot = {entry["slot"]: entry for entry in payload["images"]}
+        self.assertEqual(by_slot[1]["hash"], firmware.image_hash.hex())
+        self.assertTrue(by_slot[1].get("matchesLocalImage"))
+        self.assertNotIn("matchesLocalImage", by_slot[0])
 
 
 if __name__ == "__main__":

@@ -67,6 +67,36 @@ python -m unittest discover -s tests/host -v
 
 只在用户明确要求且目标板、串口和镜像都已确认时执行 `west flash` 或 `tools/serial_flash.py`。这些命令会改变设备状态，普通验证不得擅自烧录、复位或确认镜像。
 
+## 签名、烧录与升级速查
+
+**签名**：构建期由 sysbuild + imgtool 自动完成（ECDSA P-256，无需手动调）。私钥经绝对路径环境变量提供，不入库：
+
+```bash
+export ART_PI2_SIGNING_KEY_FILE="$(realpath .keys/firmware-signing.pem)"
+```
+
+`app/sysbuild.cmake` 在配置阶段 fail-closed：缺私钥、非绝对路径、权限过宽、曲线不符或与 `keys/firmware-signing-public.pem` 不配对即 `FATAL_ERROR`，并强制 `CONFIG_MCUBOOT_GENERATE_UNSIGNED_IMAGE=FALSE`。发布产物只能是 `build/app/zephyr/zephyr.signed.bin`；轮换信任根用 `tools/firmware_signing.py generate`，替换公钥后必须物理重烧 MCUboot。
+
+**首次烧录**（`west flash`，经 ST-Link SWD 把 MCUboot 写片内 Flash `0x08000000`、应用镜像写外部 NOR `0x70000000`）：
+
+```bash
+west flash
+```
+
+外部 NOR 依赖 `.tmp/vendor-art-pi2-bsp` 中的 `ART-Pi2_ST_win_winbond_64MB.stldr` external loader，由工程自动传给 STM32CubeProgrammer。之后串口升级不再需要 external loader。
+
+**串口升级**（UART4 SMP over console，`/dev/ttyACM0` 115200 8N1；先关闭串口终端独占设备，递增 `app/VERSION`）：
+
+```bash
+python -m pip install -r tools/requirements-serial-dfu.txt   # 首次
+tools/serial_flash.py --device /dev/ttyACM0                   # 上传+校验+试启动+复位
+# 健康检查通过后独立确认（不重传、不复位）
+tools/serial_flash.py --device /dev/ttyACM0 \
+  --image build/app/zephyr/zephyr.signed.bin --confirm-running
+```
+
+主机预检在连设备前完整解析 MCUboot header/TLV，核对 SHA-256、key-hash、ECDSA P-256 签名；上传/复位/确认三次核对 TLV 哈希。`--confirm-after-boot` 仅证明哈希启动 + SMP 响应，不等于业务健康。其他选项：`--no-reset`（仅设 pending）、`--request-timeout` 和 `--first-upload-timeout`（均默认 90 s，外部 NOR 擦除或大镜像校验超时时增大）。
+
 ## 代码约定
 
 - 新增源码、配置和脚本保留 Apache-2.0 SPDX 头，格式与同目录文件一致。
@@ -80,7 +110,7 @@ python -m unittest discover -s tests/host -v
 ## 必须保持的工程约束
 
 - `boards/ruiside/art_pi2_extmem/` 是本工程唯一板级硬件事实来源；不要恢复 `app/boards/*.overlay`，也不要直接修改 west 管理的上游 `art_pi2`。
-- 应用必须链接并加载到 PSRAM `0x90000000`。外部 NOR 映射基址为 `0x70000000`，当前布局为两个 30 MiB 镜像槽加 4 MiB storage；改变地址或大小时同步核对自定义 board DTS、MCUboot overlay、升级工具和文档。
+- 应用必须链接并加载到 PSRAM `0x90000000`。外部 NOR 映射基址为 `0x70000000`，当前布局为两个 1 MiB 镜像槽加 4 MiB storage（slot1 后至 storage 之间保留未分配空间）；改变地址或大小时同步核对自定义 board DTS、MCUboot overlay、升级工具和文档。
 - MCUboot 初始化 XSPI1/PSRAM；应用从 PSRAM 执行时不得重新配置 XSPI1/XSPIM。XSPI2 保持可用以更新非活动 NOR 槽。
 - UART4 日志与 MCUmgr 使用标准、非 Raw 的 SMP over console。保持 `CONFIG_UART_MCUMGR` 和 `CONFIG_MCUMGR_TRANSPORT_UART`，不要改用 USART1，也不要在共享日志口启用 Raw UART transport。
 - MCUboot 和应用必须使用一致的最大 trailer alignment（当前为 32）。保留双槽、回滚保护、retained boot information 和镜像状态校验语义。

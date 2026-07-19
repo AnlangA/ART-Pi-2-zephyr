@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hashlib
+import json
 import re
 import struct
 import sys
@@ -99,6 +100,8 @@ class DeviceSession(Protocol):
     ) -> None: ...
 
     async def list_images(self) -> list[SlotState]: ...
+
+    async def list_images_raw(self) -> tuple[list[SlotState], str]: ...
 
     def upload(
         self,
@@ -482,6 +485,16 @@ class SmpSession:
         response = await self._request(self._ImageStatesRead(), "image state read")
         return states_from_response(response)
 
+    async def list_images_raw(self) -> tuple[list[SlotState], str]:
+        response = await self._request(self._ImageStatesRead(), "image state read")
+        states = states_from_response(response)
+        split_status = getattr(response, "splitStatus", None)
+        if not isinstance(split_status, str) or not split_status:
+            # Single-image firmware always reports NotApplicable; keep that as
+            # the safe fallback rather than emitting a missing/empty field.
+            split_status = "NotApplicable"
+        return states, split_status
+
     async def set_state(self, image_hash: bytes, *, confirm: bool) -> list[SlotState]:
         response = await self._request(
             self._ImageStatesWrite(hash=image_hash, confirm=confirm),
@@ -638,9 +651,63 @@ async def flash_firmware(
     print("Serial firmware update completed and the expected running image was confirmed")
 
 
+async def list_device_images(factory: SessionFactory, firmware: FirmwareImage | None) -> None:
+    """Print the current MCUboot image-state as JSON without changing device state.
+
+    The shape mirrors the upstream ``mcumgr-client list`` output (SMP image
+    management response) so it can be diffed or parsed by external tooling.
+    When ``firmware`` is provided its hash is reported as the top-level
+    ``localImageHash`` field for at-a-glance comparison against any slot;
+    it is never injected into the device-side per-slot payload.
+    """
+    local_hash = firmware.image_hash.hex() if firmware is not None else None
+    async with factory() as client:
+        states, split_status = await client.list_images_raw()
+
+    images = []
+    for state in states:
+        digest = state.image_hash.hex() if state.image_hash is not None else None
+        entry = {
+            "image": state.image,
+            "slot": state.slot,
+            "version": state.version,
+            "hash": digest,
+            "bootable": state.bootable,
+            "pending": state.pending,
+            "confirmed": state.confirmed,
+            "active": state.active,
+            "permanent": state.permanent,
+        }
+        if (
+            local_hash is not None
+            and digest is not None
+            and digest == local_hash
+        ):
+            entry["matchesLocalImage"] = True
+        images.append(entry)
+
+    payload: dict[str, Any] = {
+        "images": images,
+        "splitStatus": split_status,
+    }
+    if local_hash is not None:
+        payload["localImageHash"] = local_hash
+
+    print(json.dumps(payload, indent=2))
+
+
 async def run(args: argparse.Namespace, factory: SessionFactory | None = None) -> None:
-    firmware = validate_image(Path(args.image), Path(args.public_key))
     session_factory = factory or make_session_factory(args)
+
+    if args.list:
+        firmware: FirmwareImage | None = None
+        if args.image is not None:
+            firmware = validate_image(Path(args.image), Path(args.public_key))
+        await list_device_images(session_factory, firmware)
+        return
+
+    image_path = Path(args.image) if args.image is not None else DEFAULT_IMAGE
+    firmware = validate_image(image_path, Path(args.public_key))
 
     if args.confirm_running:
         confirmed = await confirm_running_image(session_factory, firmware.image_hash)
@@ -661,7 +728,10 @@ def make_parser() -> argparse.ArgumentParser:
         )
     )
     parser.add_argument("--device", required=True, help="ST-Link VCP device, e.g. /dev/ttyACM0")
-    parser.add_argument("--image", default=str(DEFAULT_IMAGE), help="unpadded zephyr.signed.bin")
+    parser.add_argument(
+        "--image",
+        help=f"unpadded zephyr.signed.bin (default for updates: {DEFAULT_IMAGE})",
+    )
     parser.add_argument(
         "--public-key",
         default=str(DEFAULT_PUBLIC_KEY),
@@ -671,17 +741,18 @@ def make_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--request-timeout",
         type=float,
-        default=30.0,
+        default=90.0,
         help=(
             "per-request timeout in seconds, including progressive sector erase "
-            "and the final whole-image SHA-256 check"
+            "and the final whole-image SHA-256 check; external NOR sectors can take "
+            "tens of seconds each, so the default leaves headroom for large images"
         ),
     )
     parser.add_argument(
         "--first-upload-timeout",
         type=float,
-        default=40.0,
-        help="first upload request timeout in seconds",
+        default=90.0,
+        help="first upload request timeout in seconds; the device may pre-erase the slot",
     )
     parser.add_argument("--connect-timeout", type=float, default=5.0)
     parser.add_argument("--boot-timeout", type=float, default=30.0)
@@ -695,6 +766,11 @@ def make_parser() -> argparse.ArgumentParser:
         "--confirm-running",
         action="store_true",
         help="confirm the active image only if it matches the local --image; never upload",
+    )
+    parser.add_argument(
+        "--list",
+        action="store_true",
+        help="list the current MCUboot image-state and exit; never upload, set state, or reset",
     )
     return parser
 
@@ -713,6 +789,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--no-reset and --confirm-after-boot are mutually exclusive")
     if args.confirm_running and (args.no_reset or args.confirm_after_boot):
         parser.error("--confirm-running cannot be combined with upload/reset options")
+    if args.list and (
+        args.no_reset
+        or args.confirm_after_boot
+        or args.confirm_running
+    ):
+        parser.error("--list cannot be combined with upload/confirm/reset options")
 
     try:
         asyncio.run(run(args))
