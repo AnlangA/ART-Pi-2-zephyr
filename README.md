@@ -33,8 +33,6 @@ ART-Pi-2-zephyr/
 ├── tools/requirements-serial-dfu.txt # 固定、未修改的主机端依赖
 ├── patches/zephyr/         # Zephyr 官方提交的逐字回移补丁
 ├── zephyr/module.yml       # Zephyr 模块声明
-├── docs/architecture.md    # 架构决策和支持边界
-├── docs/hardware.md        # 官方资料交叉核对与引脚基线
 ├── west.yml                # 固定 Zephyr 4.4.1 的 manifest
 └── .github/workflows/      # ART-Pi2 构建和 Ztest CI
 ```
@@ -273,8 +271,6 @@ Wi-Fi/蓝牙、USB OTG 和 RGB 显示接口仍不在当前支持范围内。
 底板没有板载 Ethernet PHY/RJ45；使用以太网需要外接 PHY/扩展板和新的
 devicetree/驱动验证。官方 core 原理图为 V1.0，base 原理图文件仍标为
 V1.0 preview，扩展外设前应先核对手中实物版本。
-
-详细引脚、资料矛盾和功能边界见 [docs/hardware.md](docs/hardware.md)。
 
 ## 临时官方参考 BSP
 
