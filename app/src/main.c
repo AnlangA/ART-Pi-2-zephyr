@@ -4,6 +4,7 @@
 
 #include <art_pi2/app_state.h>
 #include <art_pi2/serial_dfu.h>
+#include <art_pi2/settings_emmc.h>
 #include <errno.h>
 #include <stdbool.h>
 
@@ -168,6 +169,15 @@ int main(void)
 		return ret;
 	}
 
+#if defined(CONFIG_APP_SETTINGS_EMMC)
+	ret = art_pi2_settings_emmc_demo_init();
+	if (ret < 0) {
+		LOG_ERR("eMMC Settings example failed (%d)", ret);
+	} else {
+		LOG_INF("eMMC Settings example passed");
+	}
+#endif
+
 	ret = art_pi2_serial_dfu_init();
 	if (ret < 0) {
 		LOG_ERR("Serial DFU initialization failed (%d)", ret);
@@ -175,8 +185,7 @@ int main(void)
 	}
 
 	LOG_INF("ART-Pi2 firmware %s", APP_VERSION_EXTENDED_STRING);
-	LOG_INF("RAM-loaded image: main=%p stack=%p", (void *)main,
-		(void *)&stack_probe);
+	LOG_INF("RAM-loaded image: main=%p stack=%p", (void *)main, (void *)&stack_probe);
 	LOG_INF("UART4 console and SMP firmware update ready, 115200 8N1");
 	LOG_INF("Press USER to select slow, fast, or paused heartbeat");
 	schedule_next_blink(K_NO_WAIT);

@@ -34,3 +34,7 @@ target_sources(app PRIVATE
   src/main.c
   src/serial_dfu.c
 )
+
+if(CONFIG_APP_SETTINGS_EMMC)
+  target_sources(app PRIVATE src/settings_emmc.c)
+endif()
