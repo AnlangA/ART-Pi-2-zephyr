@@ -58,6 +58,16 @@
 		volt-sensor1 = &vbat;
 	};
 
+	fstab {
+		compatible = "zephyr,fstab";
+
+		emmc_settings_fs: emmc_settings_fs {
+			compatible = "zephyr,fstab,fatfs";
+			disk-access;
+			mount-point = "/EMMC:";
+		};
+	};
+
 	/*
 	 * MCUboot and the RAM-loaded application exchange the active image/slot
 	 * information through the final 256 bytes of internal AXI SRAM. Keep this
@@ -143,7 +153,14 @@
 				     &sdmmc1_d6_pc6 &sdmmc1_d7_pc7
 				     &sdmmc1_ck_pc12 &sdmmc1_cmd_pd2>;
 			pinctrl-names = "default";
-			bus-width = <8>;
+			/*
+			 * Zephyr 4.4.1 enables STM32 SDMMC hardware flow control only
+			 * after switching an eMMC to a wide bus. On STM32H7R7, the
+			 * power-class EXT_CSD read used by that switch can overrun the
+			 * RX FIFO first. Retain all physical 8-bit pins above, but use
+			 * reliable 1-bit transfers until the driver enables HWFC earlier.
+			 */
+			bus-width = <1>;
 			/* 48 MHz kernel clock / (2 * 1) = 24 MHz default-speed bus. */
 			clk-div = <1>;
 			disk-name = "EMMC";

@@ -14,6 +14,7 @@
 - MCUboot 从外部 64 MiB NOR 读取应用镜像，复制到 32 MiB PSRAM 后执行；
 - MCUboot 内置 ECDSA P-256 公钥，只接受由配对私钥签名的应用镜像；
 - UART4 日志口同时承载 SMP over console，可在线更新、试启动、回滚和确认；
+- Settings FILE 后端把单值及多值 handler 的数据持久化到板载 eMMC；
 - 与硬件无关的状态机由 Ztest 在 `native_sim` 上测试。
 
 ## 工程结构
@@ -21,8 +22,9 @@
 ```text
 ART-Pi-2-zephyr/
 ├── app/                    # 固件入口、Kconfig 和 sysbuild 配置
+│   ├── format-emmc.conf    # 显式、破坏性的首次格式化配置
 │   └── cmake/              # 在构建目录应用 Zephyr 官方回移
-├── boards/ruiside/         # Hardware Model v2 自定义 board
+├── boards/ruiside/         # 自定义 board，包括 eMMC FAT 挂载和 SDMMC 配置
 ├── include/art_pi2/        # 公共接口
 ├── lib/app_state/          # 可复用、可测试的业务逻辑
 ├── keys/                   # 可分发的固件签名公钥（不含私钥）
@@ -130,6 +132,42 @@ west build -p always -b art_pi2_extmem art-pi-2-zephyr/app --sysbuild -- \
   -Dapp_EXTRA_CONF_FILE=debug.conf
 ```
 
+### 板载 eMMC Settings 示例
+
+应用使用以下存储链路：
+
+```text
+Settings handler -> FILE backend -> FATFS -> disk_access -> SDMMC1 -> 板载 eMMC
+```
+
+FAT 卷挂载到 `/EMMC:`，Settings 文件为 `/EMMC:/settings/run`。示例通过
+`settings_register()` 注册两个动态 handler：
+
+- `demo/single` 只绑定 `value` 一个 `uint32_t` 数据；
+- `demo/multi` 同时绑定 `interval_ms`、`enabled` 和 `label` 三个数据。
+
+启动时先挂载 eMMC，再初始化 Settings 子系统、注册 handler 并调用
+`settings_load()`；随后修改数值并调用 `settings_save()`。日志中的 `RESTORED` 是本次
+启动恢复的值，`SAVED` 是留给下次启动验证的值。普通构建没有编入 mkfs，挂载失败时
+只报错，绝不会自动格式化已有数据。
+
+只有确认允许清空整颗板载 eMMC 时，才可执行一次首次置备构建：
+
+```bash
+west build -p always -b art_pi2_extmem art-pi-2-zephyr/app --sysbuild -- \
+  -Dapp_EXTRA_CONF_FILE=format-emmc.conf
+west flash
+```
+
+上述镜像会在 FAT 卷无法挂载时格式化整颗 eMMC，原有数据不可恢复。置备成功后应
+立即重新执行普通构建和 `west flash`，恢复为不带格式化能力的安全镜像。
+
+Zephyr 4.4.1 的 STM32 SDMMC 驱动在切换 eMMC 宽总线之后才启用 hardware flow
+control；ART-Pi2 上切换前的 EXT_CSD 读取可能发生 RX FIFO overrun。因此 board
+DTS 保留实际的 8-bit 引脚定义，但暂时配置为可靠的 1-bit 模式，并为后续块传输
+启用 hardware flow control。Settings 数据量很小，这不会影响示例语义；升级
+Zephyr 驱动后可重新验证并移除该板级限制。
+
 `west flash` 按顺序烧录两个镜像：片内 Flash 中的 MCUboot，以及外部 NOR
 `0x70000000` 处的应用镜像。外部 NOR 必须使用官方参考 BSP 提供的
 `ART-Pi2_ST_winbond_64MB.stldr`；当 `.tmp/vendor-art-pi2-bsp` 存在时，工程会
@@ -217,8 +255,8 @@ STM32_Programmer_CLI -c port=SWD mode=HOTPLUG \
 ```
 
 SDK 1.0.1 的全新 sysbuild 实测结果为：启用验签的 MCUboot 使用 39,064 B 片内
-Flash；应用 signed binary 为 131,952 B，链接到 `0x90000000`，总 RAM 占用
-148,928 B/32 MiB。
+Flash；包含 eMMC Settings 示例的应用 signed binary 为 132,947 B，链接到
+`0x90000000`，总 RAM 占用 56,241 B/32 MiB（1,724 B data + 54,517 B bss）。
 
 ### 外存启动链
 
@@ -246,8 +284,10 @@ MCUboot。产品化还必须限制/认证管理口，并按威胁模型配置 ST
 ## 测试
 
 ```bash
-west twister -T art-pi-2-zephyr/tests --integration --inline-logs
-west twister -T art-pi-2-zephyr/app --integration --inline-logs
+west twister -T art-pi-2-zephyr/tests --integration --inline-logs \
+  -O art-pi-2-zephyr/twister-out-tests
+west twister -T art-pi-2-zephyr/app --integration --inline-logs \
+  -O art-pi-2-zephyr/twister-out-settings-emmc
 python -m unittest discover -s art-pi-2-zephyr/tests/host -v
 ```
 
@@ -261,14 +301,16 @@ image 编号、哈希链和确认流程。外存启动链
 自定义 `art_pi2_extmem` board 完整描述 UART4、红/蓝 LED、USER 按键、GPIO、
 watchdog、RNG、32 MiB APS256XXN PSRAM、64 MiB W35T51NWTBIE NOR，以及通过
 SDMMC1 8-bit 总线连接的 4 GiB Toshiba THGBMTG5D1LBAIL 板载 eMMC。eMMC 以
-`EMMC` 磁盘名注册；文件系统选择、格式化和挂载仍由应用决定，不在启动时自动执行。
+`EMMC` 磁盘名注册；当前 Settings 示例选择 FATFS 并显式挂载，普通构建不自动
+格式化。
 应用通过 MCUboot RAM-load 实现“镜像存放在外部 Flash、代码运行在外部 RAM”。
 该启动链已在 STM32H7RS Rev B 实板上核验：`west flash` 分别把 MCUboot 写入
 `0x08000000`、把签名格式镜像写入 `0x70000000`；运行态调试器读到
 `PC=0x9000640C`、`MSP=0x900115C0`、`PSP=0x90011720`，并在
 `0x90000000` 读到 load address 为 `0x90000000` 的 MCUboot 镜像头。板载 eMMC
-的 devicetree 和驱动构建已验证，但读写尚待实板 smoke test；可拔插 TF 卡、
-Wi-Fi/蓝牙、USB OTG 和 RGB 显示接口仍不在当前支持范围内。
+实测为 7,471,104 个 512-byte sector（3,648 MiB）；首次置备、FAT 文件写入以及
+跨硬复位恢复单值和三个多值均已通过。当前实板验证使用上节说明的 1-bit 板级配置；
+可拔插 TF 卡、Wi-Fi/蓝牙、USB OTG 和 RGB 显示接口仍不在当前支持范围内。
 
 底板没有板载 Ethernet PHY/RJ45；使用以太网需要外接 PHY/扩展板和新的
 devicetree/驱动验证。官方 core 原理图为 V1.0，base 原理图文件仍标为
