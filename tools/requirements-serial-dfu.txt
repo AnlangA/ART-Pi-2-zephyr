@@ -11,5 +11,5 @@ pydantic-core==2.46.4
 annotated-types==0.7.0
 typing-extensions==4.16.0
 typing-inspection==0.4.2
-cryptography==46.0.7
+cryptography==50.0.0
 async-timeout==5.0.1; python_version < "3.11"
