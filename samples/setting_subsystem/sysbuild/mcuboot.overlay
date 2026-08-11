@@ -1,0 +1,31 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/*
+ * The board describes both XSPI devices and selects PSRAM as its execution
+ * RAM. MCUboot itself must stay in the STM32's internal flash and SRAM while
+ * it performs the RAM load.
+ */
+
+/ {
+	chosen {
+		zephyr,sram = &sram0;
+		zephyr,flash = &flash0;
+		zephyr,flash-controller = &flash;
+		zephyr,code-partition = &boot_partition;
+	};
+};
+
+/* MCUboot owns the one-time XSPI manager configuration before either external
+ * memory is used.  The application keeps this device deferred. */
+&xspim {
+	/delete-property/ zephyr,deferred-init;
+};
+
+/* The bootloader does not access the application-owned board eMMC. */
+&sdmmc1 {
+	status = "disabled";
+};
+
+&pll2 {
+	status = "disabled";
+};

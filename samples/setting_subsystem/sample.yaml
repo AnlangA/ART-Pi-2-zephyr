@@ -1,0 +1,21 @@
+sample:
+  name: ART-Pi2 eMMC Settings subsystem sample
+  description: Demonstrates the Zephyr Settings FILE backend persisted on the onboard eMMC FAT volume
+
+common:
+  build_only: true
+  sysbuild: true
+  integration_platforms:
+    - art_pi2_extmem
+  platform_allow:
+    - art_pi2_extmem
+  tags:
+    - settings
+    - emmc
+    - art_pi2_extmem
+
+tests:
+  sample.setting_subsystem.default: {}
+  sample.setting_subsystem.format:
+    extra_overlay_confs:
+      - format-emmc.conf

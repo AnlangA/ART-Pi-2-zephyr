@@ -48,6 +48,10 @@ jobs:
         working-directory: art-pi-2-zephyr
         run: west twister -T app -v --inline-logs --integration
 
+      - name: Build setting_subsystem sample
+        working-directory: art-pi-2-zephyr
+        run: west twister -T samples/setting_subsystem -v --inline-logs --integration
+
       - name: Run unit tests
         working-directory: art-pi-2-zephyr
         run: west twister -T tests -v --inline-logs --integration
