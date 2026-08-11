@@ -19,27 +19,6 @@ config APP_BUTTON_DEBOUNCE_MS
 	default 30
 	range 5 500
 
-config APP_SETTINGS_EMMC
-	bool "Run the eMMC-backed Settings subsystem example"
-	depends on SETTINGS
-	depends on SETTINGS_FILE
-	depends on FAT_FILESYSTEM_ELM
-	help
-	  Mount the onboard eMMC as a FAT volume and use the Settings FILE
-	  backend to demonstrate one handler bound to a single setting and one
-	  handler bound to multiple settings.
-
-config APP_SETTINGS_EMMC_FORMAT_IF_NEEDED
-	bool "Format the entire eMMC when the FAT volume cannot be mounted"
-	depends on APP_SETTINGS_EMMC
-	depends on FILE_SYSTEM_MKFS
-	depends on FS_FATFS_MKFS
-	help
-	  This is a destructive first-time provisioning option. If mounting the
-	  eMMC FAT volume fails, erase its filesystem metadata and create a new
-	  FAT volume across the device. Leave this disabled to preserve existing
-	  eMMC contents.
-
 endmenu
 
 source "Kconfig.zephyr"

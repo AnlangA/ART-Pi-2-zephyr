@@ -14,16 +14,19 @@
 - MCUboot 从外部 64 MiB NOR 读取应用镜像，复制到 32 MiB PSRAM 后执行；
 - MCUboot 内置 ECDSA P-256 公钥，只接受由配对私钥签名的应用镜像；
 - UART4 日志口同时承载 SMP over console，可在线更新、试启动、回滚和确认；
-- Settings FILE 后端把单值及多值 handler 的数据持久化到板载 eMMC；
 - 与硬件无关的状态机由 Ztest 在 `native_sim` 上测试。
+
+`samples/setting_subsystem/` 是独立的应用镜像，单独演示 eMMC 上 Settings FILE
+后端的单值及多值 handler 持久化；它与主 `app/` 共享同一 board 和签名链路，可
+独立构建烧录。
 
 ## 工程结构
 
 ```text
 ART-Pi-2-zephyr/
 ├── app/                    # 固件入口、Kconfig 和 sysbuild 配置
-│   ├── format-emmc.conf    # 显式、破坏性的首次格式化配置
 │   └── cmake/              # 在构建目录应用 Zephyr 官方回移
+├── samples/setting_subsystem/ # 独立的 eMMC Settings 持久化示例镜像
 ├── boards/ruiside/         # 自定义 board，包括 eMMC FAT 挂载和 SDMMC 配置
 ├── include/art_pi2/        # 公共接口
 ├── lib/app_state/          # 可复用、可测试的业务逻辑
@@ -132,7 +135,8 @@ west build -p always -b art_pi2_extmem art-pi-2-zephyr/app --sysbuild -- \
 
 ### 板载 eMMC Settings 示例
 
-应用使用以下存储链路：
+`samples/setting_subsystem/` 是与主 `app/` 并列的独立应用镜像，演示 Settings
+FILE 后端在板载 eMMC 上的持久化。它使用以下存储链路：
 
 ```text
 Settings handler -> FILE backend -> FATFS -> disk_access -> SDMMC1 -> 板载 eMMC
@@ -149,16 +153,22 @@ FAT 卷挂载到 `/EMMC:`，Settings 文件为 `/EMMC:/settings/run`。示例通
 启动恢复的值，`SAVED` 是留给下次启动验证的值。普通构建没有编入 mkfs，挂载失败时
 只报错，绝不会自动格式化已有数据。
 
-只有确认允许清空整颗板载 eMMC 时，才可执行一次首次置备构建：
+只有确认允许清空整颗板载 eMMC 时，才可在 sample 目录执行一次首次置备构建：
 
 ```bash
-west build -p always -b art_pi2_extmem art-pi-2-zephyr/app --sysbuild -- \
-  -Dapp_EXTRA_CONF_FILE=format-emmc.conf
+west build -p always -b art_pi2_extmem art-pi-2-zephyr/samples/setting_subsystem --sysbuild -- \
+  -Dsetting_subsystem_EXTRA_CONF_FILE=format-emmc.conf
 west flash
 ```
 
 上述镜像会在 FAT 卷无法挂载时格式化整颗 eMMC，原有数据不可恢复。置备成功后应
 立即重新执行普通构建和 `west flash`，恢复为不带格式化能力的安全镜像。
+
+普通构建（不带格式化能力）为：
+
+```bash
+west build -p always -b art_pi2_extmem art-pi-2-zephyr/samples/setting_subsystem --sysbuild
+```
 
 Zephyr 4.4.1 的 STM32 SDMMC 驱动在切换 eMMC 宽总线之后才启用 hardware flow
 control；ART-Pi2 上切换前的 EXT_CSD 读取可能发生 RX FIFO overrun。因此 board
@@ -253,8 +263,9 @@ STM32_Programmer_CLI -c port=SWD mode=HOTPLUG \
 ```
 
 SDK 1.0.1 的全新 sysbuild 实测结果为：启用验签的 MCUboot 使用 39,064 B 片内
-Flash；包含 eMMC Settings 示例的应用 signed binary 为 132,947 B，链接到
-`0x90000000`，总 RAM 占用 56,241 B/32 MiB（1,724 B data + 54,517 B bss）。
+Flash；主应用 signed binary 链接到 `0x90000000`，总 RAM 占用约 56 KB/32 MiB。
+（拆分前含 eMMC Settings 示例的主应用镜像为 132,947 B；该示例现为独立
+`samples/setting_subsystem` 镜像。）
 
 ### 外存启动链
 
@@ -285,12 +296,15 @@ MCUboot。产品化还必须限制/认证管理口，并按威胁模型配置 ST
 west twister -T art-pi-2-zephyr/tests --integration --inline-logs \
   -O art-pi-2-zephyr/twister-out-tests
 west twister -T art-pi-2-zephyr/app --integration --inline-logs \
+  -O art-pi-2-zephyr/twister-out-app
+west twister -T art-pi-2-zephyr/samples/setting_subsystem --integration --inline-logs \
   -O art-pi-2-zephyr/twister-out-settings-emmc
 python -m unittest discover -s art-pi-2-zephyr/tests/host -v
 ```
 
 第一条在 `native_sim/native/64` 运行状态机单元测试；第二条为 `art_pi2_extmem`
-执行完整固件的构建回归；第三条验证密钥生成/配对、签名预检、危险状态门禁、标准
+执行主固件的构建回归；第三条执行独立 eMMC Settings 示例镜像的构建回归（含
+破坏性格式化配置变体）；第四条验证密钥生成/配对、签名预检、危险状态门禁、标准
 image 编号、哈希链和确认流程。外存启动链
 和串口升级还应在更改 XSPI 时序、分区、MCUboot 或 UART4 配置后重复实板 smoke test。
 
